@@ -1,0 +1,8 @@
+# Toolchain for reproducible builds. Applied via rustup.
+# "stable" = the current stable Rust release. The PDF stack (icu_*/url) requires a
+# recent stable toolchain; update with `rustup update stable` if a build fails.
+# For full reproducibility, pin to a specific version, e.g. channel = "1.90.0".
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

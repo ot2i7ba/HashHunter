@@ -1,0 +1,35 @@
+[package]
+name = "hh-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Hashing (single-pass): MD5 + SHA-1 + SHA-256, RustCrypto.
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+# Reference DB: LMDB (memory-mapped), builds with cc (no cmake required).
+heed = "0.20"
+# Case DB: SQLite, bundled amalgamation (cc), WAL.
+rusqlite = { version = "0.32", features = ["bundled"] }
+# Filesystem walk.
+walkdir = "2"
+# Content-based file-type detection (magic bytes) for the optional scan filter.
+infer = "0.19"
+# Parallelism: hash worker pool.
+rayon = "1"
+# Configuration + audit log (JSON/JSONL).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Local time (display only; UTC remains authoritative).
+time = { version = "=0.3.36", features = ["formatting", "local-offset"] }
+# Cryptographic signature (Ed25519) for the integrity manifest (authenticity).
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+# Single-instance lock (lockfile with OS lock).
+fs2 = "0.4"
+# Error handling.
+anyhow = "1"
+thiserror = "1"

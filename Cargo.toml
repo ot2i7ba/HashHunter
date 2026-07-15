@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hh-core",
+    "crates/hh-app",
+    "crates/hh-cli",
+    "crates/hh-report",
+]
+# hh-gui is a standalone workspace (Slint) and is built separately.
+exclude = ["crates/hh-gui"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+authors = ["ot2i7ba"]
+repository = "https://github.com/ot2i7ba/HashHunter"
+
+# Optimized, deterministic release build.
+[profile.release]
+opt-level = 3
+# Thin LTO builds in a fraction of the time fat LTO needs and comes within a few
+# percent of it; fat LTO with one codegen unit can run for hours on smaller machines.
+lto = "thin"
+panic = "abort"
+strip = true

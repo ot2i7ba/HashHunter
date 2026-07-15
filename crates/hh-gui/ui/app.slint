@@ -1,0 +1,803 @@
+// HashHunter — GUI (Slint). Design inspired by redthread.rocks: dark theme,
+// red accent (#e0202e -> #ff3340), dark panels. Tabs grouped by function.
+// Thin shell: all actions call into hh-app.
+import { LineEdit, CheckBox, TextEdit, ProgressIndicator, TabWidget, Palette, ListView, SpinBox, ComboBox, ScrollView } from "std-widgets.slint";
+
+// Entry in the reference-list manager (populated from Rust).
+export struct ListItem {
+    id: int,
+    label: string,
+}
+
+// A single row for the matches table (populated from Rust).
+export struct HitItem {
+    name: string,
+    path: string,
+    list: string,
+    htype: string,
+    status: string,
+}
+
+// A row of the case database viewer (files table; populated from Rust).
+export struct DbRow {
+    name: string,
+    path: string,
+    size: string,
+    modified: string,
+    status: string,
+}
+
+// Design tokens from redthread.rocks.
+global Theme {
+    out property <color> bg: #0b0c0e;
+    out property <color> bg-soft: #101216;
+    out property <color> panel: #15171b;
+    out property <color> panel2: #1c1f24;
+    out property <color> line: #2a2e35;
+    out property <color> ink: #e9eaec;
+    out property <color> dim: #b9bdc4;
+    out property <color> muted: #868b95;
+    out property <color> red: #e0202e;
+    out property <color> red-bright: #ff3340;
+    out property <color> green: #4ec07a;
+    out property <length> pad: 16px;
+    out property <length> gap: 10px;
+    out property <length> radius: 12px;
+    out property <brush> header: @linear-gradient(90deg, #e0202e 0%, #ff3340 100%);
+}
+
+// Card in the redthread panel style.
+component Card inherits Rectangle {
+    background: Theme.panel;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000055;
+    drop-shadow-offset-y: 3px;
+    VerticalLayout {
+        padding: Theme.pad;
+        spacing: Theme.gap;
+        @children
+    }
+}
+
+// Custom button in the redthread style.
+// primary = solid red button, otherwise a dark outline button.
+component RtButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    border-radius: 8px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.line;
+    height: txt.preferred-height + 16px;
+    // At least 132px, growing only for longer text, so buttons line up across the app.
+    width: Math.max(132px, txt.preferred-width + 28px);
+    horizontal-stretch: 0;
+    background: !root.enabled ? Theme.panel2
+        : root.primary
+            ? (touch.pressed ? Theme.red : (touch.has-hover ? Theme.red-bright : Theme.red))
+            : (touch.pressed ? Theme.panel : (touch.has-hover ? Theme.panel2 : Theme.bg-soft));
+
+    txt := Text {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        text: root.text;
+        font-weight: root.primary ? 600 : 400;
+        color: !root.enabled ? Theme.muted : (root.primary ? #ffffff : Theme.ink);
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Uniform label row (fixed label width -> aligned columns).
+component FieldRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 10px;
+    vertical-stretch: 0;
+    Text {
+        text: root.label;
+        width: 150px;
+        vertical-alignment: center;
+        color: Theme.ink;
+    }
+    @children
+}
+
+// Card heading with a red accent bar.
+component CardTitle inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 8px;
+    vertical-stretch: 0;
+    Rectangle { width: 3px; background: Theme.red; border-radius: 2px; }
+    Text { text: root.text; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+}
+
+// Clickable link text (red accent, pointer cursor).
+component LinkText inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: t.preferred-width;
+    height: t.preferred-height;
+    t := Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: 600;
+        color: ta.has-hover ? Theme.red-bright : Theme.red;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// URL confirmation modal (overlay): internet-connection notice + 10s countdown.
+component LinkModal inherits Rectangle {
+    in property <bool> open: false;
+    in property <int> countdown: 10;
+    callback proceed;
+    callback cancel;
+
+    visible: open;
+    background: #000000aa; // dimmed backdrop
+    TouchArea { } // blocks clicks behind the modal
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 480px;
+        height: 230px;
+        background: Theme.panel;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000aa;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { width: 3px; background: Theme.red; border-radius: 2px; }
+                Text { text: "Internet connection required"; font-size: 16px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+            }
+            Text {
+                text: "Opening this link requires an internet connection.\nOpens automatically in \{countdown} s.";
+                color: Theme.dim;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                RtButton { text: "Cancel"; clicked => { root.cancel(); } }
+                RtButton { text: "Continue"; primary: true; clicked => { root.proceed(); } }
+            }
+        }
+    }
+}
+
+// Generic notice modal (e.g. scan result) in the same style.
+component InfoModal inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> title: "";
+    in property <string> message: "";
+    callback ok;
+
+    visible: open;
+    background: #000000aa;
+    TouchArea { }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 440px;
+        height: 210px;
+        background: Theme.panel;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000aa;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { width: 3px; background: Theme.red; border-radius: 2px; }
+                Text { text: root.title; font-size: 16px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+            }
+            Text {
+                text: root.message;
+                color: Theme.dim;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                RtButton { text: "OK"; primary: true; clicked => { root.ok(); } }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "HashHunter";
+    icon: @image-url("../../../assets/icon_32.png");
+    background: Theme.bg;
+    min-width: 960px;
+    min-height: 640px;
+    preferred-width: 1000px;
+    preferred-height: 800px;
+    default-font-size: 14px;
+    // Switch the built-in widgets (fields, tabs) to dark mode so they match the theme.
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    in-out property <string> root-path;
+    in-out property <string> source-path;
+    in-out property <string> case-name;
+    in-out property <bool> force-scan: false;
+    in-out property <bool> vss-scan: false;
+    in-out property <bool> flt-images: false;
+    in-out property <bool> flt-videos: false;
+    in-out property <bool> flt-audio: false;
+    in-out property <bool> flt-documents: false;
+    in-out property <bool> flt-by-content: true;
+    in-out property <int> flt-min-mb: 0;
+    in-out property <int> flt-max-mb: 0;
+    in-out property <string> flt-mod-from;
+    in-out property <string> flt-mod-to;
+    in-out property <string> hashlist-file;
+    in-out property <bool> import-exclude: false;
+    in-out property <string> query-input;
+    in-out property <string> case-folder;
+    in-out property <[string]> output-lines: ["Ready."];
+    in-out property <bool> busy: false;
+    in-out property <float> progress: 0.0;
+    in-out property <bool> indeterminate: false;
+    in-out property <string> status-line: "";
+    in-out property <string> import-status: "";
+    in-out property <[ListItem]> ref-lists: [];
+    in-out property <[HitItem]> hits: [];
+    in-out property <[DbRow]> db-rows: [];
+    in-out property <string> db-search;
+    in-out property <string> db-status: "all";
+    in-out property <string> db-sort-col: "path";
+    in-out property <bool> db-sort-desc: false;
+    in-out property <string> db-info: "";
+    // Settings (config.json)
+    in-out property <int> cfg-max-manual: 50;
+    in-out property <int> cfg-workers: 0;
+    in-out property <int> cfg-batch: 1000;
+    in-out property <int> cfg-io-index: 0; // 0=auto, 1=hdd, 2=ssd
+    in-out property <bool> cfg-follow-symlinks: false;
+    in-out property <bool> cfg-require-readonly: true;
+    in-out property <string> signing-pubkey: "";
+    in-out property <bool> edit-root: false;
+    in-out property <bool> show-link-modal: false;
+    in-out property <int> link-countdown: 10;
+    in-out property <bool> show-result-modal: false;
+    in-out property <string> result-text: "";
+    in-out property <int> active-tab: 0;
+
+    callback request-link(string);
+    callback link-open-now();
+    callback link-cancel();
+    callback result-ok();
+    callback open-report();
+    callback open-case-folder();
+    callback db-refresh();
+    callback db-sort(string);
+    callback save-config();
+    callback reload-config();
+    callback gen-key();
+    callback verify-manifest();
+    callback browse-root();
+    callback browse-source();
+    callback scan-clicked();
+    callback cancel-clicked();
+    callback refresh-lists();
+    callback delete-list(int);
+    callback browse-hashlist();
+    callback import-clicked();
+    callback import-cancel();
+    callback query-clicked();
+    callback browse-case();
+    callback report-clicked();
+    callback export-clicked();
+
+    VerticalLayout {
+        // ---- Accent header band (red gradient, full width) ----
+        Rectangle {
+            height: 68px;
+            background: Theme.header;
+            HorizontalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                spacing: 14px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../../../assets/icon_32.png");
+                        width: 32px;
+                        height: 32px;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: "HashHunter"; color: #ffffff; font-size: 22px; font-weight: 800; }
+                    Text { text: "Forensic hash triage tool"; color: #ffffffcc; font-size: 12px; }
+                }
+            }
+        }
+
+        // ---- Body: fixed, centered column that keeps its width when maximized. ----
+        // The width sits on a Rectangle (a layout would size itself from its content);
+        // the inner VerticalLayout fills it, centering via explicit x as in the modals.
+        Rectangle {
+            vertical-stretch: 1;
+            Rectangle {
+                width: 900px;
+                height: parent.height;
+                x: (parent.width - self.width) / 2;
+                VerticalLayout {
+                padding: Theme.pad;
+                spacing: Theme.gap;
+
+                // Function tabs: Scan · Manual · Matches · DB · Export · Import · Settings
+                TabWidget {
+                    vertical-stretch: 1;
+                    current-index <=> active-tab;
+
+                    Tab {
+                        title: "Scan";
+                        ScrollView {
+                            VerticalLayout {
+                                width: parent.width;
+                                alignment: start;
+                                padding: Theme.pad;
+                                spacing: Theme.gap;
+                                FieldRow {
+                                    label: "Source";
+                                    LineEdit { text <=> source-path; placeholder-text: "directory to examine"; }
+                                    RtButton { text: "Browse…"; enabled: !busy; clicked => { root.browse-source(); } }
+                                }
+                                FieldRow {
+                                    label: "Case name";
+                                    LineEdit { text <=> case-name; placeholder-text: "e.g. Case 4711"; }
+                                }
+                                CheckBox { text: "Source is not read-only — continue anyway (audited)"; checked <=> force-scan; }
+                                CheckBox { text: "Scan live volume via VSS shadow copy (Windows, admin)"; checked <=> vss-scan; }
+
+                                // File-type filter (optional triage). No selection scans everything.
+                                Rectangle { height: 1px; background: Theme.line; }
+                                Text { text: "File types (optional — no selection scans everything):"; color: Theme.ink; font-size: 13px; }
+                                HorizontalLayout {
+                                    spacing: 18px;
+                                    CheckBox { text: "Images"; checked <=> flt-images; }
+                                    CheckBox { text: "Videos"; checked <=> flt-videos; }
+                                    CheckBox { text: "Audio"; checked <=> flt-audio; }
+                                    CheckBox { text: "Documents"; checked <=> flt-documents; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                CheckBox { text: "Verify type by content (slower, also finds renamed files)"; checked <=> flt-by-content; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Size (MB), 0 = no limit:"; color: Theme.dim; font-size: 13px; vertical-alignment: center; }
+                                    Text { text: "min"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    SpinBox { value <=> flt-min-mb; minimum: 0; maximum: 1000000; }
+                                    Text { text: "max"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    SpinBox { value <=> flt-max-mb; minimum: 0; maximum: 1000000; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Modified date:"; color: Theme.dim; font-size: 13px; vertical-alignment: center; }
+                                    Text { text: "from"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    LineEdit { text <=> flt-mod-from; placeholder-text: "YYYY-MM-DD"; }
+                                    Text { text: "to"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    LineEdit { text <=> flt-mod-to; placeholder-text: "YYYY-MM-DD"; }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    RtButton { text: "Start scan"; primary: true; enabled: !busy && source-path != "" && case-name != ""; clicked => { root.scan-clicked(); } }
+                                    RtButton { text: "Cancel"; enabled: busy; clicked => { root.cancel-clicked(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                ProgressIndicator { indeterminate: indeterminate; progress: progress; }
+                                Text { text: status-line; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                            }
+                        }
+                    }
+
+                    Tab {
+                        title: "Manual";
+                        VerticalLayout {
+                            padding: Theme.pad;
+                            spacing: Theme.gap;
+                            Text { text: "Enter hashes — one value per line (MD5, SHA-1, or SHA-256):"; color: Theme.ink; }
+                            TextEdit { text <=> query-input; wrap: word-wrap; vertical-stretch: 1; }
+                            HorizontalLayout {
+                                RtButton { text: "Look up"; primary: true; enabled: !busy; clicked => { root.query-clicked(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                    }
+
+                    Tab {
+                        title: "Matches";
+                        VerticalLayout {
+                            padding: Theme.pad;
+                            spacing: Theme.gap;
+                            Card {
+                                CardTitle { text: "Matches in the current case"; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: case-folder == "" ? "No case yet — run a scan first." : case-folder;
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    RtButton { text: "Open report"; enabled: case-folder != ""; clicked => { root.open-report(); } }
+                                    RtButton { text: "Open case folder"; enabled: case-folder != ""; clicked => { root.open-case-folder(); } }
+                                }
+                                // Header row (fixed, same column widths as the data rows)
+                                Rectangle {
+                                    height: 28px;
+                                    background: Theme.panel2;
+                                    border-radius: 4px;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        Text { text: "File"; width: 180px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                        Text { text: "Path"; horizontal-stretch: 1; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                        Text { text: "List"; width: 150px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                        Text { text: "Type"; width: 60px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                        Text { text: "Status"; width: 150px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                    }
+                                }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for h[i] in hits : Rectangle {
+                                        height: 28px;
+                                        background: Math.mod(i, 2) == 1 ? Theme.bg-soft : transparent;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+                                            Text { text: h.name; width: 180px; color: Theme.ink; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: h.path; horizontal-stretch: 1; color: Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: h.list; width: 150px; color: Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: h.htype; width: 60px; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                                            Text {
+                                                text: h.status;
+                                                width: 150px;
+                                                color: h.status == "alert" ? Theme.red-bright : Theme.green;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Tab {
+                        title: "DB";
+                        VerticalLayout {
+                            padding: Theme.pad;
+                            spacing: Theme.gap;
+                            Card {
+                                CardTitle { text: "Scanned files (case database)"; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    LineEdit { text <=> db-search; placeholder-text: "Search name / path / hash"; horizontal-stretch: 1; }
+                                    ComboBox {
+                                        width: 220px;
+                                        model: ["all", "match_confirmed", "no_match", "excluded_known", "hashed_successfully", "read_error", "access_denied", "not_verifiable", "changed_during_processing"];
+                                        selected(v) => { db-status = v; root.db-refresh(); }
+                                    }
+                                    RtButton { text: "Search"; enabled: case-folder != ""; clicked => { root.db-refresh(); } }
+                                }
+                                Text {
+                                    text: case-folder == "" ? "No case yet — run a scan first." : db-info;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                }
+                                // Clickable header row: click a column to sort (toggles direction).
+                                Rectangle {
+                                    height: 28px;
+                                    background: Theme.panel2;
+                                    border-radius: 4px;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 200px;
+                                            Text { width: 100%; height: 100%; text: "Name"; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.db-sort("name"); } }
+                                        }
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            Text { width: 100%; height: 100%; text: "Path"; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.db-sort("path"); } }
+                                        }
+                                        Rectangle {
+                                            width: 100px;
+                                            Text { width: 100%; height: 100%; text: "Size"; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.db-sort("size"); } }
+                                        }
+                                        Rectangle {
+                                            width: 150px;
+                                            Text { width: 100%; height: 100%; text: "Modified"; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.db-sort("modified"); } }
+                                        }
+                                        Rectangle {
+                                            width: 150px;
+                                            Text { width: 100%; height: 100%; text: "Status"; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
+                                            TouchArea { mouse-cursor: pointer; clicked => { root.db-sort("status"); } }
+                                        }
+                                    }
+                                }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for r[i] in db-rows : Rectangle {
+                                        height: 26px;
+                                        background: Math.mod(i, 2) == 1 ? Theme.bg-soft : transparent;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+                                            Text { text: r.name; width: 200px; color: Theme.ink; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: r.path; horizontal-stretch: 1; color: Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: r.size; width: 100px; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                                            Text { text: r.modified; width: 150px; color: Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                            Text { text: r.status; width: 150px; color: r.status == "match_confirmed" ? Theme.red-bright : Theme.dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Tab {
+                        title: "Export";
+                        ScrollView {
+                            VerticalLayout {
+                                width: parent.width;
+                                alignment: start;
+                                padding: Theme.pad;
+                                spacing: Theme.gap;
+                                FieldRow {
+                                    label: "Case folder";
+                                    LineEdit { text <=> case-folder; placeholder-text: "…\\Cases\\Case_…"; }
+                                    RtButton { text: "Choose…"; enabled: !busy; clicked => { root.browse-case(); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    RtButton { text: "Generate report"; enabled: !busy; clicked => { root.report-clicked(); } }
+                                    RtButton { text: "Export matches…"; primary: true; enabled: !busy; clicked => { root.export-clicked(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Text {
+                                    text: "Note: export copies evidence — confirmation is required.";
+                                    color: Theme.red-bright;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    Tab {
+                        title: "Import";
+                        VerticalLayout {
+                            padding: Theme.pad;
+                            spacing: Theme.gap;
+                            FieldRow {
+                                label: "Hash list(s)";
+                                LineEdit { text <=> hashlist-file; placeholder-text: "via 'Choose file(s)…'"; read-only: true; }
+                                RtButton { text: "Choose file(s)…"; enabled: !busy; clicked => { root.browse-hashlist(); } }
+                            }
+                            CheckBox { text: "Exclude list instead of alert list"; checked <=> import-exclude; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                RtButton { text: "Import"; primary: true; enabled: !busy; clicked => { root.import-clicked(); } }
+                                RtButton { text: "Refresh"; enabled: !busy; clicked => { root.refresh-lists(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            // Progress indicator during import (spinner + hashes read so far)
+                            if import-status != "": HorizontalLayout {
+                                spacing: 8px;
+                                ProgressIndicator { indeterminate: true; width: 120px; }
+                                Text { text: import-status; color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+                                RtButton { text: "Cancel import"; clicked => { root.import-cancel(); } }
+                            }
+                            Rectangle { height: 1px; background: Theme.line; }
+                            Text { text: "Existing reference lists:"; color: Theme.ink; font-weight: 600; }
+                            // Scrollable, zebra-striped list; Delete button red, right-aligned, fixed size.
+                            ListView {
+                                vertical-stretch: 1;
+                                for item[i] in ref-lists : Rectangle {
+                                    height: 38px;
+                                    background: Math.mod(i, 2) == 1 ? Theme.bg-soft : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: item.label;
+                                            color: Theme.dim;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            RtButton { text: "Delete"; primary: true; enabled: !busy; clicked => { root.delete-list(item.id); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Tab {
+                        title: "Settings";
+                        ScrollView {
+                            VerticalLayout {
+                                width: parent.width;
+                                alignment: start;
+                                padding: Theme.pad;
+                                spacing: Theme.gap;
+                                Card {
+                                    CardTitle { text: "General"; }
+                                    FieldRow {
+                                        label: "Tool root";
+                                        LineEdit {
+                                            text <=> root-path;
+                                            enabled: edit-root; // grayed out until deliberately unlocked
+                                            placeholder-text: "application folder";
+                                        }
+                                        RtButton { text: "Browse…"; enabled: edit-root && !busy; clicked => { root.browse-root(); } }
+                                    }
+                                    CheckBox { text: "Change tool root (advanced)"; checked <=> edit-root; }
+                                    Text {
+                                        text: "Default: application folder · reference DB under <Tool-Root>\\Hashes, cases under \\Cases";
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                Card {
+                                    CardTitle { text: "Performance & behavior"; }
+                                    FieldRow {
+                                        label: "Max. manual hashes";
+                                        SpinBox { value <=> cfg-max-manual; minimum: 1; maximum: 1000; }
+                                    }
+                                    FieldRow {
+                                        label: "Hash workers (0=auto)";
+                                        SpinBox { value <=> cfg-workers; minimum: 0; maximum: 256; }
+                                    }
+                                    FieldRow {
+                                        label: "Batch size";
+                                        SpinBox { value <=> cfg-batch; minimum: 1; maximum: 1000000; }
+                                    }
+                                    FieldRow {
+                                        label: "I/O profile";
+                                        ComboBox { model: ["auto", "hdd", "ssd"]; current-index <=> cfg-io-index; }
+                                    }
+                                    CheckBox { text: "Follow symlinks/reparse points (forensic default: off)"; checked <=> cfg-follow-symlinks; }
+                                    CheckBox { text: "Source must be read-only (forensic default: on)"; checked <=> cfg-require-readonly; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        RtButton { text: "Save"; primary: true; clicked => { root.save-config(); } }
+                                        RtButton { text: "Reload"; clicked => { root.reload-config(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                                Card {
+                                    CardTitle { text: "Signature (integrity manifest)"; }
+                                    Text {
+                                        text: signing-pubkey == "" ? "No signing key present." : "Public key: \{signing-pubkey}";
+                                        color: Theme.dim;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        RtButton { text: "Generate/show key"; clicked => { root.gen-key(); } }
+                                        RtButton { text: "Verify manifest…"; clicked => { root.verify-manifest(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "The private key is stored under <Tool-Root>\\Hashes\\keys — protect and back it up.";
+                                        color: Theme.muted;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Shared output — hidden on the Matches/DB/Settings tabs (not relevant there).
+                if active-tab != 2 && active-tab != 3 && active-tab != 6 : HorizontalLayout {
+                    vertical-stretch: 0; // fixed-height output (ListView 160px)
+                    padding-left: Theme.pad;
+                    padding-right: Theme.pad;
+                    Card {
+                    CardTitle { text: "Output"; }
+                    ListView {
+                        height: 160px;
+                        for line[i] in output-lines : Rectangle {
+                            height: 22px;
+                            background: Math.mod(i, 2) == 1 ? Theme.bg-soft : transparent;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: line;
+                                    color: Theme.ink;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+
+                // Legal footer (with clickable links)
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    alignment: center;
+                    Text { text: "© 2026 "; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    LinkText { text: "ot2i7ba"; clicked => { root.request-link("https://github.com/ot2i7ba"); } }
+                    Text { text: " · A "; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                    LinkText { text: "RedThread"; clicked => { root.request-link("https://redthread.rocks"); } }
+                    Text { text: " tool · MIT License"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                }
+            }
+            }
+        }
+    }
+
+    // ---- Overlays (placed directly under the window -> true overlays above everything) ----
+    LinkModal {
+        width: 100%;
+        height: 100%;
+        open: show-link-modal;
+        countdown: link-countdown;
+        proceed => { root.link-open-now(); }
+        cancel => { root.link-cancel(); }
+    }
+
+    InfoModal {
+        width: 100%;
+        height: 100%;
+        open: show-result-modal;
+        title: "Scan complete";
+        message: result-text;
+        ok => { root.result-ok(); }
+    }
+}

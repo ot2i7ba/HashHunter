@@ -1,0 +1,24 @@
+[package]
+name = "hh-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hashhunter"
+path = "src/main.rs"
+
+[features]
+# typst embedded (a true single EXE). Off by default.
+# Build with typst:  cargo build -p hh-cli --release --features typst-embed
+typst-embed = ["hh-app/typst-embed"]
+
+[dependencies]
+hh-app = { path = "../hh-app" }
+hh-core = { path = "../hh-core" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+
+# Embeds the application icon into the .exe (Windows only).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

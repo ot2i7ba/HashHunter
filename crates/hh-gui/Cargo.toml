@@ -1,0 +1,48 @@
+[package]
+name = "hh-gui"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone workspace (Slint is built separately).
+[workspace]
+
+# Mirrors the root workspace's release profile — as its own workspace, hh-gui does not
+# inherit it, and the GUI is the binary where the optimized build matters most.
+[profile.release]
+opt-level = 3
+# Thin LTO builds in a fraction of the time fat LTO needs and comes within a few
+# percent of it; fat LTO with one codegen unit can run for hours on smaller machines.
+lto = "thin"
+panic = "abort"
+strip = true
+
+# The Slint-generated UI module is enormous; the optimizer can spend hours on it at
+# level 3. The GUI shell does no heavy lifting (hashing etc. live in hh-core/hh-app,
+# which keep level 3), so level 1 here costs nothing noticeable.
+[profile.release.package.hh-gui]
+opt-level = 1
+
+[[bin]]
+name = "hh-gui"
+path = "src/main.rs"
+
+[dependencies]
+# Thin wrapper over the shared orchestration layer (no code duplication).
+# typst-embed ON by default -> the GUI is a true single EXE with embedded typst.
+hh-app = { path = "../hh-app", features = ["typst-embed"] }
+# For the single-instance lock + default tool root (EXE folder).
+hh-core = { path = "../hh-core" }
+slint = "1"
+# Native file/folder picker dialogs (Windows/Linux/macOS).
+rfd = "0.15"
+# Opening links in the default browser.
+open = "5"
+
+[build-dependencies]
+slint-build = "1"
+
+# Embeds the application icon into the .exe (Windows only).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
