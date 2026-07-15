@@ -251,9 +251,5 @@ Contributions are welcome! Please fork the repository and submit a pull request 
 ## Disclaimer
 This software is provided "as is", without warranty of any kind. It supports forensic triage; it does not replace the examiner's judgment or responsibility. Verify results independently before relying on them in proceedings, seek legal review before using the export function in production casework, and use the tool only on data you are authorized to examine.
 
-## Conclusion
-HashHunter will not replace a full forensic suite, and it does not try to. It answers the daily "is any of this already known?" question quickly, completely, and with documentation you can hand over as-is. If it saves you from re-running a scan just because the paperwork was missing — or spares a console-averse colleague their first encounter with a command line — it has done its job. 😉
-
-
 # Conclusion
 This tool has been tailored to fit my specific professional needs, and while it may seem like a small tool, it has a significant impact on my workflow. HashHunter will not replace a full forensic suite, and it does not try to. It answers the daily "is any of this already known?" question quickly, completely, and with documentation you can hand over as-is. If it saves you from re-running a scan just because the paperwork was missing — or spares a console-averse colleague their first encounter with a command line — it has done its job. Greetings to my dear colleagues [^4] who avoid scripts like the plague and think that consoles and Bash are some sort of dark magic – the [compiled](https://github.com/ot2i7ba/HashHunter/releases) version will spare you the console kung-fu and hopefully be a helpful tool for you as well. 😉
